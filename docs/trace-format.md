@@ -2,7 +2,7 @@
 
 [Repository home](../README.md) · [Central debug architecture](https://github.com/motion-tennis/documentation/blob/main/docs/debugging.md)
 
-**Implemented:** the offline auditor reads this normalized JSONL format. **Designed, not implemented:** component emitters and the live collector exporting it. This trace format is separate from the gameplay wire protocol. It does not introduce a gameplay message or a synchronous dependency on the collector.
+**Implemented:** the offline auditor reads this normalized JSONL format. **Designed, not implemented:** component emitters and the live collector exporting it, using the proposed [live wire encoding](#live-wire-encoding). This trace format is separate from the gameplay wire protocol. It does not introduce a gameplay message or a synchronous dependency on the collector.
 
 ## Encoding and clocks
 
@@ -15,6 +15,52 @@ Keep original monotonic timestamps. Event records from different sources may arr
 The local `t0`, `tr`, and eligible `t1` must use the same controller session and `clock_id`. Source clocks are not implicitly synchronized. Collector arrival timestamps, pcap timestamps, simulation ticks and mapped experiment time belong in separate named metadata. The current checker never subtracts a Pi/PC timestamp from an ESP32 timestamp and does not validate clock mappings.
 
 The agreed runtime design maps each source into the Pi reference clock with drift correction. Retain the Pi-issued mapping version used by runtime processing, rather than estimating a separate display mapping. Original `mono_us`, source identity/session/clock and local timing semantics remain unchanged; [planned clock metadata](#pi-reference-clock-metadata) adds provenance without changing the gameplay schema or the auditor's implemented core rules.
+
+## Live wire encoding
+
+**Proposed, not implemented:** producers send one Protobuf `motion.trace.v1.TraceBatch` per UDP datagram to the collector (reference port 41030), at most 1,200 bytes. The canonical [schema](https://github.com/motion-tennis/documentation/blob/main/spec/trace.proto) and the decision record [ADR 0013](https://github.com/motion-tennis/documentation/blob/main/docs/adr/0013-live-trace-wire-encoding.md) live in the central documentation repository. The wire encoding is a transport for exactly the events defined in this document; it adds no audit semantics. The collector converts every received event into one trace-v1 JSONL record and writes the run header itself.
+
+### Batch validation
+
+| Condition | Collector action |
+| --- | --- |
+| Datagram larger than 1,200 bytes, undecodable, or not canonically encoded | Reject the datagram and count it as collector loss |
+| `major` other than 1 | Reject and count |
+| `minor` greater than the supported version | Decode known fields, keep unknown enum values numerically, count the batch as partially understood |
+| `source_session_id` not 16 bytes, `run_id` neither empty nor 16 bytes, `session_ids` entry not 16 bytes, or a reference to a missing `session_ids` index | Reject and count |
+| `run_id` empty | Use the collector's active run; record `run_id_assigned_by_collector: true` in the run header |
+| `run_id` set but not the active run | Reject and count as foreign-run data |
+| `base_mono_us + mono_us_delta` negative or above 2^56 - 1 | Reject the batch |
+| Gap in `batch_seq` or `event_seq` per `(source_id, source_session_id)` | Keep the gap as source sequence evidence; never renumber or fill |
+| Repeated `event_seq` | Keep the first copy; count the repetition |
+
+### Field mapping
+
+| `TraceBatch` / `TraceEvent` | trace-v1 JSONL |
+| --- | --- |
+| active or batch `run_id` | `run_id`; 16-byte IDs as lowercase 32-character hexadecimal |
+| `source_id` | `source_id` as decimal string |
+| `source_session_id` | `source_session_id` as hexadecimal |
+| `clock_id` | `clock_id` as decimal string |
+| `first_event_seq + index` | `event_seq`; a session's first batch starts at `0` |
+| `base_mono_us + mono_us_delta` | `mono_us` |
+| `type` | `event`: the lowercase enum name (`TRANSACTION_START` → `transaction_start`, `IMU_THRESHOLD_TRIGGER` → `imu_threshold_trigger`) |
+| `transaction` present | `transaction`: `controller_id` as decimal string, `session_id` from `session_ref` (`0` = the batch's `source_session_id`, `k` = `session_ids[k-1]`), `request_seq` as decimal string |
+| `transaction` absent | `transaction: null` |
+| `outcome` | `details.outcome`: lowercase `motion.v03.Outcome` name (`hit`, `miss`, …) |
+| `output` | `details.electrical_output` for `application_response` (`OUTPUT_NONE` → `null`, `LED` → `"led"`, `MOTOR` → `"motor"`); `details.output` for `electrical_feedback` and `feedback_suppressed` |
+| `reason` | `details.reason`: lowercase enum name |
+| `sample_id` | `details.imu_sample_ids`: one-element list |
+| `count` | `details.count` as decimal string (`log_drop`) |
+| `cue_id`, `message_seq`, `batch_id`, `query_id`, `event_index`, `writer_epoch`, `state_version`, `simulation_tick`, `frame_id`, `person_id`, `association_version`, `calibration_id`, `clock_mapping_id`, `queue_depth`, `trigger_id`, `trigger_config_id` | `details` key of the same name as decimal string; omitted when 0 |
+| `message_type` | `details.message_type`: `motion.v03.Envelope` body name (`20` → `controller_input`) |
+| `game_session_ref` | `details.game_session_id` as hexadecimal |
+| `capture_uncertainty_us` | `details.capture_uncertainty_us`; absent field → `null` |
+| `members` | `details.transactions`: list of transactions as above |
+| `trigger` | `details.trigger_controller_id`, `trigger_session_id`, `trigger_id` |
+| `trigger_boundary`, `link_status`, `link_rule` | `details` keys of the same name, lowercase enum names |
+
+Producers report ring loss themselves with a `LOG_DROP` event in their own event sequence. The collector compares the sum of these deltas with the cumulative `dropped_events_total` of the latest batch; a difference means a `LOG_DROP` event itself was lost and is recorded as additional loss in the collector's per-source metadata, together with `oldest_retained_event_seq`. The collector never inserts records into a producer's event sequence. Batch and event sequence gaps and reported drops remain separate counters, as required in [results and failure interpretation](#results-and-failure-interpretation).
 
 ## Run header
 

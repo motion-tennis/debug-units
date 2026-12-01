@@ -56,7 +56,7 @@ Define expected fixtures at S0, implement offline contract checks at S1 after th
 
 Each source uses a bounded ring and a lower-priority exporter. The collector uses separate receive, storage and view/update stages with finite queues and counters. Retain loss counts when storage or the viewer falls behind. Disk saturation must degrade observation, not block feedback. Use append-only per-source logs and a manifest; produce merged reports offline. Declare storage caps before enabling image/packet recording.
 
-Raw live trace datagrams obey the central 1,200-byte limit. JSONL is the offline normalized representation, not the proposed high-rate wire encoding. Instrumentation verbosity, sampling of optional diagnostic payloads and raw-frame capture are run parameters. Never sample away started/terminal transaction accounting without preserving counters and explicitly marking the trace incomplete.
+Raw live trace datagrams obey the central 1,200-byte limit. JSONL is the offline normalized representation, not the high-rate wire encoding; the proposed wire encoding is one `TraceBatch` per datagram as specified in the [live wire encoding](trace-format.md#live-wire-encoding). Instrumentation verbosity, sampling of optional diagnostic payloads and raw-frame capture are run parameters. Never sample away started/terminal transaction accounting without preserving counters and explicitly marking the trace incomplete.
 
 ## Experiments within shared gates
 
