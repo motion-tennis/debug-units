@@ -18,7 +18,7 @@ The agreed runtime design maps each source into the Pi reference clock with drif
 
 ## Live wire encoding
 
-**Proposed, not implemented:** producers send one Protobuf `motion.trace.v1.TraceBatch` per UDP datagram to the collector (reference port 41030), at most 1,200 bytes. The canonical [schema](https://github.com/motion-tennis/documentation/blob/main/spec/trace.proto) and the decision record [ADR 0014](https://github.com/motion-tennis/documentation/blob/main/docs/adr/0014-live-trace-wire-encoding.md) live in the central documentation repository. The wire encoding is a transport for exactly the events defined in this document; it adds no audit semantics. The collector converts every received event into one trace-v1 JSONL record and writes the run header itself.
+**Proposed, not implemented:** producers send one Protobuf `motion.trace.v1.TraceBatch` per UDP datagram to the collector (reference port 41030), at most 1,200 bytes. The canonical [schema](https://github.com/motion-tennis/documentation/blob/main/spec/trace.proto) and the decision record [ADR 0013](https://github.com/motion-tennis/documentation/blob/main/docs/adr/0013-live-trace-wire-encoding.md) live in the central documentation repository. The wire encoding is a transport for exactly the events defined in this document; it adds no audit semantics. The collector converts every received event into one trace-v1 JSONL record and writes the run header itself.
 
 ### Batch validation
 
